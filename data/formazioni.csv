@@ -1,50 +1,49 @@
 id,nome,squadra,stato,prob,fonte,aggiornato,modulo,slot
-p_falcone,Falcone,LEC,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-3-3,0
-p_veiga_d,Veiga D.,LEC,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-3-3,1
-p_gaspar_k,Gaspar K.,LEC,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-3-3,2
-p_tiago_gabriel,Tiago Gabriel,LEC,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-3-3,3
-p_gallo,Gallo,LEC,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-3-3,4
-p_coulibaly_l,Coulibaly L.,LEC,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-3-3,5
-p_berisha_m,Berisha M.,LEC,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-3-3,6
-p_ngom,Ngom,LEC,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-3-3,7
-p_n'dri,N'Dri,LEC,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-3-3,8
-p_geubbels,Geubbels,LEC,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-3-3,9
-p_fatah,Fatah,LEC,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-3-3,10
-p_sportiello,Sportiello,ATA,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-2-3-1,0
-p_bellanova,Bellanova,ATA,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-2-3-1,1
-p_scalvini,Scalvini,ATA,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-2-3-1,2
-p_kolasinac,Kolasinac,ATA,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-2-3-1,3
-p_zappacosta,Zappacosta,ATA,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-2-3-1,4
-p_kessiè,Kessiè,ATA,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-2-3-1,5
-p_ederson_ds,Ederson D.S.,ATA,ballottaggio,70,gazzetta,2026-11-29 22:59 UTC,4-2-3-1,6
-p_elmas,Elmas,ATA,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-2-3-1,7
-p_de_ketelaere,De Ketelaere,ATA,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-2-3-1,8
-p_zalewski,Zalewski,ATA,ballottaggio,70,gazzetta,2026-11-29 22:59 UTC,4-2-3-1,9
-p_krstovic,Krstovic,ATA,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-2-3-1,10
-p_rowe,Rowe,ATA,ballottaggio,30,gazzetta,2026-11-29 22:59 UTC,4-2-3-1,9
-p_gaetano,Gaetano,ATA,ballottaggio,30,gazzetta,2026-11-29 22:59 UTC,4-2-3-1,6
-p_caprile,Caprile,CAG,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-3-2-1,0
-p_zè_pedro,Zè Pedro,CAG,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-3-2-1,1
-p_kofler,Kofler,CAG,ballottaggio,70,gazzetta,2026-11-29 22:59 UTC,4-3-2-1,2
-p_rodriguez_ju,Rodriguez Ju.,CAG,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-3-2-1,3
-p_obert,Obert,CAG,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-3-2-1,4
-p_adopo,Adopo,CAG,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-3-2-1,5
-p_deiola,Deiola,CAG,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-3-2-1,6
-p_romano,Romano,CAG,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-3-2-1,7
-p_trepy,Trepy,CAG,ballottaggio,60,gazzetta,2026-11-29 22:59 UTC,4-3-2-1,8
-p_maldini,Maldini,CAG,titolare,90,gazzetta,2026-11-29 22:59 UTC,4-3-2-1,9
-p_nzola,Nzola,CAG,ballottaggio,60,gazzetta,2026-11-29 22:59 UTC,4-3-2-1,10
-p_mendy_p,Mendy P.,CAG,ballottaggio,40,gazzetta,2026-11-29 22:59 UTC,4-3-2-1,10
-p_fazzini,Fazzini,CAG,ballottaggio,40,gazzetta,2026-11-29 22:59 UTC,4-3-2-1,8
-p_mina,Mina,CAG,ballottaggio,30,gazzetta,2026-11-29 22:59 UTC,4-3-2-1,2
-p_maignan,Maignan,MIL,titolare,90,gazzetta,2026-11-29 22:59 UTC,3-4-2-1,0
-p_gila,Gila,MIL,titolare,90,gazzetta,2026-11-29 22:59 UTC,3-4-2-1,1
-p_de_winter,De Winter,MIL,titolare,90,gazzetta,2026-11-29 22:59 UTC,3-4-2-1,2
-p_diawara_s,Diawara S.,MIL,titolare,90,gazzetta,2026-11-29 22:59 UTC,3-4-2-1,3
-p_moreira,Moreira,MIL,titolare,90,gazzetta,2026-11-29 22:59 UTC,3-4-2-1,4
-p_musah,Musah,MIL,titolare,90,gazzetta,2026-11-29 22:59 UTC,3-4-2-1,5
-p_jashari,Jashari,MIL,titolare,90,gazzetta,2026-11-29 22:59 UTC,3-4-2-1,6
-p_estupinan,Estupinan,MIL,titolare,90,gazzetta,2026-11-29 22:59 UTC,3-4-2-1,7
-p_pulisic,Pulisic,MIL,titolare,90,gazzetta,2026-11-29 22:59 UTC,3-4-2-1,8
-p_rabiot,Rabiot,MIL,titolare,90,gazzetta,2026-11-29 22:59 UTC,3-4-2-1,9
-p_ramos_g,Ramos G.,MIL,titolare,90,gazzetta,2026-11-29 22:59 UTC,3-4-2-1,10
+p_falcone,Falcone,LEC,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-3-3,0
+p_veiga_d,Veiga D.,LEC,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-3-3,1
+p_gaspar_k,Gaspar K.,LEC,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-3-3,2
+p_tiago_gabriel,Tiago Gabriel,LEC,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-3-3,3
+p_gallo,Gallo,LEC,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-3-3,4
+p_coulibaly_l,Coulibaly L.,LEC,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-3-3,5
+p_berisha_m,Berisha M.,LEC,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-3-3,6
+p_ngom,Ngom,LEC,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-3-3,7
+p_n'dri,N'Dri,LEC,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-3-3,8
+p_geubbels,Geubbels,LEC,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-3-3,9
+p_fatah,Fatah,LEC,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-3-3,10
+p_sportiello,Sportiello,ATA,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-2-3-1,0
+p_bellanova,Bellanova,ATA,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-2-3-1,1
+p_scalvini,Scalvini,ATA,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-2-3-1,2
+p_kolasinac,Kolasinac,ATA,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-2-3-1,3
+p_zappacosta,Zappacosta,ATA,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-2-3-1,4
+p_kessiè,Kessiè,ATA,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-2-3-1,5
+p_ederson_ds,Ederson D.S.,ATA,ballottaggio,70,gazzetta,2026-11-30 03:59 UTC,4-2-3-1,6
+p_elmas,Elmas,ATA,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-2-3-1,7
+p_de_ketelaere,De Ketelaere,ATA,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-2-3-1,8
+p_zalewski,Zalewski,ATA,ballottaggio,70,gazzetta,2026-11-30 03:59 UTC,4-2-3-1,9
+p_krstovic,Krstovic,ATA,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-2-3-1,10
+p_rowe,Rowe,ATA,ballottaggio,30,gazzetta,2026-11-30 03:59 UTC,4-2-3-1,9
+p_gaetano,Gaetano,ATA,ballottaggio,30,gazzetta,2026-11-30 03:59 UTC,4-2-3-1,6
+p_caprile,Caprile,CAG,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-3-2-1,0
+p_zè_pedro,Zè Pedro,CAG,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-3-2-1,1
+p_kofler,Kofler,CAG,ballottaggio,70,gazzetta,2026-11-30 03:59 UTC,4-3-2-1,2
+p_rodriguez_ju,Rodriguez Ju.,CAG,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-3-2-1,3
+p_obert,Obert,CAG,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-3-2-1,4
+p_romano,Romano,CAG,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-3-2-1,5
+p_winks,Winks,CAG,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-3-2-1,6
+p_adopo,Adopo,CAG,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-3-2-1,7
+p_grandu,Grandu,CAG,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-3-2-1,8
+p_maldini,Maldini,CAG,titolare,90,gazzetta,2026-11-30 03:59 UTC,4-3-2-1,9
+p_mendy_p,Mendy P.,CAG,ballottaggio,40,gazzetta,2026-11-30 03:59 UTC,4-3-2-1,10
+p_nzola,Nzola,CAG,ballottaggio,60,gazzetta,2026-11-30 03:59 UTC,4-3-2-1,10
+p_mina,Mina,CAG,ballottaggio,30,gazzetta,2026-11-30 03:59 UTC,4-3-2-1,2
+p_maignan,Maignan,MIL,titolare,90,gazzetta,2026-11-30 03:59 UTC,3-4-2-1,0
+p_gila,Gila,MIL,titolare,90,gazzetta,2026-11-30 03:59 UTC,3-4-2-1,1
+p_de_winter,De Winter,MIL,titolare,90,gazzetta,2026-11-30 03:59 UTC,3-4-2-1,2
+p_diawara_s,Diawara S.,MIL,titolare,90,gazzetta,2026-11-30 03:59 UTC,3-4-2-1,3
+p_hutchinson,Hutchinson,MIL,titolare,90,gazzetta,2026-11-30 03:59 UTC,3-4-2-1,4
+p_musah,Musah,MIL,titolare,90,gazzetta,2026-11-30 03:59 UTC,3-4-2-1,5
+p_jashari,Jashari,MIL,titolare,90,gazzetta,2026-11-30 03:59 UTC,3-4-2-1,6
+p_moreira,Moreira,MIL,titolare,90,gazzetta,2026-11-30 03:59 UTC,3-4-2-1,7
+p_pulisic,Pulisic,MIL,titolare,90,gazzetta,2026-11-30 03:59 UTC,3-4-2-1,8
+p_rabiot,Rabiot,MIL,titolare,90,gazzetta,2026-11-30 03:59 UTC,3-4-2-1,9
+p_ramos_g,Ramos G.,MIL,titolare,90,gazzetta,2026-11-30 03:59 UTC,3-4-2-1,10
