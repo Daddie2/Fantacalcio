@@ -3036,7 +3036,15 @@ function statProbInfo(p){
   const rows = giornateById[p.id];
   if(giornateMaxG<3){ info.note='nodata'; return info; }
   if(!rows || !rows.length){
-    if(giornateMaxG>=6){ info.x = Math.min(base, 0.6); info.note='norows'; } else info.note='nodata';
+    /* nessun voto per giornata (spesso lo scraper non ha abbinato il giocatore): se ci sono le presenze di stagione
+       da fantacalcio.it si usa la quota di partite giocate, altrimenti prudenza */
+    const pv = p.stats && p.stats.curr && p.stats.curr.pv;
+    if(giornateMaxG>=6 && pv!==undefined && pv!==null){
+      const rate = Math.max(0, Math.min(1, pv/giornateMaxG));
+      info.rate = rate; info.pv = pv; info.mix = Math.max(0.05, Math.min(0.95, 0.3*base + 0.7*rate));
+      info.x = info.mix; info.note='seasonpv';
+    } else if(giornateMaxG>=6){ info.x = Math.min(base, 0.6); info.note='norows'; }
+    else info.note='nodata';
     return info;
   }
   const seq = presSeq(p), n = Math.min(5, seq.length);
@@ -3176,6 +3184,7 @@ function explainProb(p){
     let h = explPara(`<b>Titolarità:</b> ${titTxt}${p.titolaritaManual ? ' (impostata a mano)' : ''} &rarr; valore di base <b>${pctTxt(base)}</b> (titolare 80%, secondo 40%, panchinaro 10%, non impostata 50%).`);
     if(inf.note==='manual') return h + explPara('<b>Presenze recenti:</b> non contano, perché la titolarità è stata impostata a mano: vale solo il valore di base.');
     if(inf.note==='nodata') return h + explPara('<b>Presenze recenti:</b> dati insufficienti, vale solo il valore di base.');
+    if(inf.note==='seasonpv') return h + explPara(`<b>Presenze:</b> i voti giornata per giornata di questo giocatore non sono disponibili; si usano le presenze di stagione da Fantacalcio.it (${inf.pv} partite a voto su ${giornateMaxG} giornate: <b>${pctTxt(inf.rate)}</b>). <b>Combinazione:</b> 0,3 × ${pctTxt(base)} + 0,7 × ${pctTxt(inf.rate)} = <b>${pctTxt(inf.x)}</b>. Non c'è la forma recente, quindi la stima è meno precisa.`);
     if(inf.note==='norows') return h + explPara(`<b>Presenze recenti:</b> nei voti delle giornate non risulta nessuna presenza di questo giocatore: la stima non supera il <b>60%</b>. Risultato: <b>${pctTxt(inf.x)}</b>.`);
     const first = giornateMaxG - inf.n + 1;
     const strip = inf.seq.map((v,i)=> (first+i)+(v?'&#10003;':'&#10007;')).join(' &middot; ');
