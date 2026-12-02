@@ -27,7 +27,7 @@ jobs:
           python-version: '3.12'
 
       - name: Installa dipendenze
-        run: pip install requests beautifulsoup4
+        run: pip install requests beautifulsoup4 openpyxl
 
       - name: Scarica quotazioni, indisponibili e voti da fantacalcio.it
         id: fc
@@ -56,7 +56,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: debug-html
-          path: data/debug_*.html
+          path: |
+            data/debug_*.html
+            data/debug_*.xlsx
           if-no-files-found: ignore
 
       - name: Committa se qualcosa e cambiato
