@@ -7,7 +7,7 @@ I dati stanno gia' nella pagina di ogni giocatore, dentro il blocco JSON di Next
 (chiavi statGen, statCasa, statFuori, forma3, forma5, forma10): non serve cliccare nulla.
 Voti e fantamedia NON vengono presi da qui: restano quelli di fantacalcio.it.
 
-Output: data/stats_pianetafanta.csv (statistiche avanzate) e data/voti_giornate.csv (voti per giornata).
+Output: data/stats_pianetafanta.csv (statistiche avanzate) e data/voti_pianetafanta.csv (voti per giornata di PianetaFanta, solo di riserva).
 Nome e squadra sono quelli di fantacalcio.it (data/quotazioni.csv), cosi' la pagina abbina i giocatori.
 Va lanciato DOPO scrape_fantacalcio.py. Salvalo come scripts/scrape_pianetafanta.py.
 
@@ -85,7 +85,7 @@ def season_label():
     return f"{start}_{start + 1}"
 
 
-def get(url, tries=3):
+def get(url, tries=4):
     for i in range(tries):
         try:
             r = session().get(url, timeout=30)
@@ -173,6 +173,51 @@ def collect_slugs():
     return result
 
 
+def candidate_slugs(path="data/quotazioni.csv"):
+    """Slug 'probabili' ricavati dai nomi di fantacalcio.it (es. 'Kessie' -> kessie, 'Thuram K.' -> thuram-k).
+    La raccolta dalle classifiche non include tutti i giocatori (chi ha pochi voti manca), quindi
+    provo a raggiungere direttamente la pagina di chi non e' nell'elenco. Gli slug sbagliati danno 404
+    o un altro giocatore: in quel caso l'abbinamento nome+squadra li scarta."""
+    out = set()
+    try:
+        with open(path, encoding="utf-8") as f:
+            for r in csv.DictReader(f):
+                nome = unicodedata.normalize("NFD", r.get("nome") or "")
+                nome = "".join(c for c in nome if unicodedata.category(c) != "Mn").lower()
+                nome = re.sub(r"['\u2019`]", "", nome)
+                toks = re.sub(r"[^a-z0-9\-\s]", " ", nome).split()
+                if not toks:
+                    continue
+                out.add("-".join(toks))
+                if len(toks) > 1 and len(toks[-1]) <= 3:      # 'Thuram K.' -> anche 'thuram'
+                    out.add(toks[0])
+    except OSError:
+        pass
+    return out
+
+
+def load_all_slugs():
+    try:
+        with open(SLUGS_FILE, encoding="utf-8") as f:
+            return [l.strip() for l in f if l.strip() and not l.startswith("#")]
+    except OSError:
+        return []
+
+
+def save_slugs(slugs):
+    """Riscrive la cache mantenendo la data di generazione originale (cosi' la scadenza non slitta)."""
+    stamp = f"{time.time():.0f}"
+    try:
+        with open(SLUGS_FILE, encoding="utf-8") as f:
+            first = f.readline().strip()
+        if first.startswith("# generated:"):
+            stamp = first.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    with open(SLUGS_FILE, "w", encoding="utf-8") as f:
+        f.write(f"# generated: {stamp}\n" + "\n".join(sorted(slugs)) + "\n")
+
+
 def extract_props(html):
     """Estrae l'oggetto con statGen/statCasa/... dal flusso Next.js della pagina."""
     chunks = []
@@ -221,7 +266,7 @@ def build_row(slug, obj, stamp):
 
 VOTI_COLUMNS = ["nome", "squadra", "giornata", "voto", "fantavoto", "gf", "gs", "rp", "rc",
                 "rpos", "rneg", "ass", "amm", "esp", "au"]
-VOTI_OUT = "data/voti_giornate.csv"
+VOTI_OUT = "data/voti_pianetafanta.csv"   # NON voti_giornate.csv: quello e' di fantacalcio.it e non va sovrascritto
 
 
 def norm(s):
@@ -327,8 +372,13 @@ def main():
     t0 = time.time()
     os.makedirs("data", exist_ok=True)
     slugs = collect_slugs()
-    print(f"Trovati {len(slugs)} giocatori da scaricare ({time.time() - t0:.0f}s)")
-    if len(slugs) < MIN_ROWS:
+    base_n = len(slugs)
+    extras = sorted(candidate_slugs() - set(slugs))
+    extra_set = set(extras)
+    print(f"Trovati {base_n} giocatori da elenco + {len(extras)} da provare dai nomi di quotazioni.csv "
+          f"({time.time() - t0:.0f}s)")
+    slugs = list(slugs) + extras
+    if base_n < MIN_ROWS:
         print("ERRORE: troppo pochi giocatori trovati, struttura del sito cambiata?", file=sys.stderr)
         sys.exit(1)
 
@@ -336,10 +386,14 @@ def main():
     rows, failed = [], 0
     qindex, voti_rows, pf_rows, abbinati = load_quotazioni(), [], [], 0
     debug_saved = False
+    matched_ids, extra_ok, extra_ko = set(), [], 0
 
     with ThreadPoolExecutor(max_workers=WORKERS) as ex:
         for i, (slug, html, obj) in enumerate(ex.map(fetch_player, slugs), 1):
             if not obj:
+                if slug in extra_set:
+                    extra_ko += 1          # slug indovinato che non esiste: normale, non e' un errore
+                    continue
                 failed += 1
                 if not debug_saved and html:
                     with open("data/debug_pianeta.html", "w", encoding="utf-8") as f:
@@ -348,14 +402,19 @@ def main():
             else:
                 rows.append(build_row(slug, obj, stamp))
                 q = match_quotazione(qindex, obj)
+                if q and q.get("id") in matched_ids:
+                    continue               # stesso giocatore gia' preso da un altro slug
                 if q:
+                    matched_ids.add(q.get("id"))
+                    if slug in extra_set:
+                        extra_ok.append(slug)
                     abbinati += 1
                     pf_rows.append(build_pf_row(q, obj, stamp))
                     voti_rows.extend(build_voti(q, obj))
             if i % 50 == 0:
                 print(f"   {i}/{len(slugs)} (errori: {failed}, {time.time() - t0:.0f}s)")
 
-    if len(rows) < MIN_ROWS or failed > len(slugs) * 0.3:
+    if len(rows) < MIN_ROWS or failed > base_n * 0.3:
         print(f"ERRORE: solo {len(rows)} giocatori letti, {failed} falliti: non sovrascrivo i CSV",
               file=sys.stderr)
         sys.exit(1)
@@ -378,6 +437,14 @@ def main():
     else:
         print(f"ATTENZIONE: voti per giornata non scritti (abbinati {abbinati}): manca data/quotazioni.csv?",
               file=sys.stderr)
+    if extra_ok:
+        save_slugs(set(load_all_slugs()) | set(extra_ok))
+    print(f"Slug indovinati: {len(extra_ok)} trovati, {extra_ko} inesistenti")
+    senza = [f"{r.get('nome')} ({r.get('squadra')})" for rs in qindex.values() for r in rs
+             if r.get("id") not in matched_ids]
+    print(f"Giocatori di fantacalcio.it SENZA pagina PianetaFanta abbinata: {len(senza)}")
+    if senza:
+        print("   " + ", ".join(sorted(senza)[:80]) + (" ..." if len(senza) > 80 else ""))
     print(f"Completato in {time.time() - t0:.0f}s")
 
 
