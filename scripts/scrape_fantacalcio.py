@@ -19,6 +19,7 @@ import re
 import csv
 import time
 import traceback
+import io
 import unicodedata
 import requests
 from datetime import date
@@ -668,16 +669,124 @@ def parse_voti_giornata(html, giornata):
     return out
 
 
+# Le pagine dei voti NON contengono i voti nell'HTML (le celle sono vuote, li riempie il browser):
+# i voti veri stanno nel file Excel del pulsante "Scarica" (/api/v1/Excel/votes/<stagione>/<giornata>).
+EXCEL_LINK_RE = re.compile(r'/api/v1/Excel/votes/(\d+)/(\d+)')
+EXCEL_URL = "https://www.fantacalcio.it/api/v1/Excel/votes/{sid}/{g}"
+TEAM_HEADERS = ('SQUADRA', 'SQ', 'TEAM')
+NAME_HEADERS = ('NOME', 'CALCIATORE', 'GIOCATORE')
+
+
+def fetch_voti_excel(season_id, giornata, referer):
+    url = EXCEL_URL.format(sid=season_id, g=giornata)
+    try:
+        resp = SESSION.get(url, timeout=60, headers={'Referer': referer, 'Accept': '*/*'})
+    except requests.RequestException as e:
+        print(f"   errore di rete su {url}: {e}", file=sys.stderr)
+        return None
+    print(f"   -> {url}: status={resp.status_code}, bytes={len(resp.content)}, "
+          f"type={resp.headers.get('Content-Type')}", file=sys.stderr)
+    if resp.status_code != 200 or not resp.content:
+        return None
+    return resp.content
+
+
+def _cell_num(v):
+    if isinstance(v, (int, float)):
+        return float(v)
+    t = str(v or '').strip().replace(',', '.')
+    try:
+        return float(t)
+    except ValueError:
+        return None
+
+
+def parse_voti_excel(content, giornata):
+    """Legge l'Excel dei voti: cerca la riga d'intestazione (colonna Voto), poi i giocatori sotto.
+    Le righe con una sola cella di testo sono i titoli delle squadre. Se manca il fantavoto lo calcola."""
+    try:
+        import openpyxl
+    except ImportError:
+        print("ERRORE: manca openpyxl (pip install openpyxl)", file=sys.stderr)
+        return []
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(content), data_only=True, read_only=True)
+    except Exception as e:
+        print(f"   Excel non leggibile ({e}); inizio file: {content[:80]!r}", file=sys.stderr)
+        return []
+    out = []
+    for ws in wb.worksheets:
+        cmap, name_i, team_i, squadra = {}, None, None, ''
+        for row in ws.iter_rows(values_only=True):
+            cells = [('' if c is None else str(c).strip()) for c in row]
+            if not any(cells):
+                continue
+            keys = [c.upper().replace(' ', '').replace('.', '') for c in cells]
+            labels = [VOTI_ALIASES.get(k) for k in keys]
+            if 'voto' in labels:                                   # riga d'intestazione
+                cmap = {}
+                for i, k in enumerate(labels):
+                    if k and k not in cmap:
+                        cmap[k] = i
+                name_i = next((i for i, k in enumerate(keys) if k in NAME_HEADERS), None)
+                team_i = next((i for i, k in enumerate(keys) if k in TEAM_HEADERS), None)
+                continue
+            if not cmap:
+                continue
+            filled = [c for c in cells if c]
+            if len(filled) == 1 and not re.fullmatch(r'[\d.,\-+ ]+', filled[0]):
+                squadra = filled[0]                                 # titolo squadra
+                continue
+            if name_i is not None and name_i < len(cells):
+                nome = cells[name_i]
+            else:
+                nome = next((t for t in cells if len(re.findall(r'[A-Za-z\u00c0-\u00ff]', t)) >= 3), '')
+            voto = _cell_num(row[cmap['voto']]) if cmap['voto'] < len(row) else None
+            if not nome or voto is None:
+                continue
+            e = {}
+            for k in VOTI_FIELDS:
+                if k in ('voto', 'fantavoto'):
+                    continue
+                i = cmap.get(k)
+                e[k] = (_cell_num(row[i]) if i is not None and i < len(row) else None) or 0
+            i = cmap.get('fantavoto')
+            fv = _cell_num(row[i]) if i is not None and i < len(row) else None
+            if fv is None:
+                fv = (voto + 3 * e['gf'] + e['ass'] - 0.5 * e['amm'] - e['esp']
+                      + 3 * e['rp'] - 3 * e['rneg'] - 2 * e['au'])
+            sq = cells[team_i] if team_i is not None and team_i < len(cells) and cells[team_i] else squadra
+            e.update({'nome': nome.title() if nome.isupper() else nome, 'squadra': sq,
+                      'giornata': giornata, 'voto': voto, 'fantavoto': fv})
+            out.append(e)
+    return out
+
+
 def scrape_voti_giornate():
     """Scarica i voti di tutte le giornate giocate -> data/voti_giornate.csv.
     Non blocca il run se fallisce: e' un dato aggiuntivo."""
     season = current_season_label()
-    all_rows, found, missing = [], 0, 0
+    all_rows, found, missing, season_id = [], 0, 0, None
     for g in range(1, 39):
-        html = fetch_page(VOTI_URL_TEMPLATE.format(season=season, giornata=g), retries=1)
+        page_url = VOTI_URL_TEMPLATE.format(season=season, giornata=g)
+        html = fetch_page(page_url, retries=1)
         if html and g == 1:
             save_debug_html(html, "data/debug_voti.html")
         rows = parse_voti_giornata(html, g) if html else []
+        if not rows and html:                               # HTML senza voti: uso l'Excel "Scarica"
+            m = EXCEL_LINK_RE.search(html)
+            if m:
+                season_id = m.group(1)
+            if season_id:
+                content = fetch_voti_excel(season_id, g, page_url)
+                if content:
+                    if g == 1:
+                        with open("data/debug_voti_g1.xlsx", "wb") as f:
+                            f.write(content)
+                    rows = parse_voti_excel(content, g)
+                    print(f"   giornata {g}: {len(rows)} voti dall'Excel", file=sys.stderr)
+            else:
+                print(f"   giornata {g}: nessun link Excel trovato nella pagina", file=sys.stderr)
         if rows:
             all_rows.extend(rows)
             found += 1
