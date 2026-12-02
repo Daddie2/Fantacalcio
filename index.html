@@ -3001,42 +3001,45 @@ function recentPresence(p){
   const n = Math.min(5, giornateMaxG);
   return rows.filter(r=> r.g>giornateMaxG-5 && r.v!==null).length / n;
 }
-/* stima dalle statistiche, senza probabili formazioni.
-   Le assenze recenti da infortunio non sono turnover: un titolare che è tornato (ha giocato l'ultima giornata)
-   resta un titolare, e chi manca da poco ma è titolare di stagione non scende sotto il 50%. */
-/* La probabile formazione vale solo se è stata scaricata DOPO la fine della giornata precedente:
-   altrimenti è un residuo della giornata passata (es. file del 30/11 usato per la 14ª). */
-const _pfCache = {};
-function pfValid(p){
-  if(!p || !p.probForm) return false;
-  try{
-    const m = String(p.probForm.agg||'').match(/(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d)/);
-    if(!m) return true;
-    const sel = selRound(); if(!sel) return true;
-    const key = sel.n+'|'+p.probForm.agg;
-    if(key in _pfCache) return _pfCache[key];
-    const t = Date.UTC(+m[1], +m[2]-1, +m[3], +m[4], +m[5]);
-    const prev = roundList().find(r=> r.n===sel.n-1);
-    return _pfCache[key] = (!prev || !prev.matches.length || t > prev.end.getTime());
-  }catch(e){ return true; }
-}
-function statProb(p){
-  const base = START_PROB[p.titolarita]!==undefined ? START_PROB[p.titolarita] : 0.5;
-  if(p.titolaritaManual) return base;
-  const rate = recentPresence(p);
-  if(rate===null) return base;
-  let x = Math.max(0.05, Math.min(0.95, 0.5*base + 0.5*rate));
+/* stima dalle statistiche, senza probabili formazioni: conta soprattutto la forma recente.
+   - presenze delle ultime 5 giornate con peso crescente (l'ultima pesa 5 volte la più vecchia)
+   - 30% titolarità di base + 70% presenze recenti
+   - un titolare "di peso" assente da 3+ giornate è quasi sempre un infortunato, non una riserva: minimo 60%;
+     se è appena rientrato dopo un'assenza simile: minimo 75%
+   - nessuna presenza registrata in tutta la stagione (con giornate già giocate): al massimo 60% */
+function presSeq(p){
   const rows = giornateById[p.id] || [];
-  if(p.titolarita==='titolare'){
-    const playedLast = rows.some(r=> r.g===giornateMaxG && r.v!==null);
-    x = Math.max(x, playedLast ? 0.85 : 0.5);
-  } else if(rate<0.4 && playerIsStarValue(p) && rows.filter(r=> r.v!==null).length>=3){
-    /* big del ruolo (per quotazione) con diverse presenze ma assente di recente e non segnato infortunato:
-       quasi certamente rientra da un infortunio, non è una riserva */
-    x = Math.max(x, 0.65);
-  }
-  return x;
+  const have = new Set(rows.filter(r=> r.v!==null).map(r=> r.g));
+  const seq = []; for(let g=1; g<=giornateMaxG; g++) seq.push(have.has(g));
+  return seq;
 }
+function statProbInfo(p){
+  const base = START_PROB[p.titolarita]!==undefined ? START_PROB[p.titolarita] : 0.5;
+  const info = {x:base, base, mix:null, rate:null, seq:null, note:''};
+  if(p.titolaritaManual){ info.note='manual'; return info; }
+  const rows = giornateById[p.id];
+  if(giornateMaxG<3){ info.note='nodata'; return info; }
+  if(!rows || !rows.length){
+    if(giornateMaxG>=6){ info.x = Math.min(base, 0.6); info.note='norows'; } else info.note='nodata';
+    return info;
+  }
+  const seq = presSeq(p), n = Math.min(5, seq.length);
+  let sw=0, sp=0; for(let i=0;i<n;i++){ sw+=i+1; if(seq[seq.length-n+i]) sp+=i+1; }
+  const rate = sp/sw; info.rate = rate; info.seq = seq.slice(-n); info.n = n;
+  let x = Math.max(0.05, Math.min(0.95, 0.3*base + 0.7*rate)); info.mix = x;
+  const last = seq.length-1; let run=0; while(run<=last && !seq[last-run]) run++;
+  const apps = seq.filter(Boolean).length;
+  const regular = p.titolarita==='titolare' || playerIsStarValue(p);
+  if(regular && apps>=3){
+    if(run>=3 && x<0.6){ x = 0.6; info.note='absent'; info.run = run; }
+    else if(run===0){
+      let k=last-1, blk=0; while(k>=0 && !seq[k]){ blk++; k--; }
+      if(blk>=3 && x<0.75){ x = 0.75; info.note='returned'; info.blk = blk; }
+    }
+  }
+  info.x = x; return info;
+}
+function statProb(p){ return statProbInfo(p).x; }
 function playerIsStarValue(p){
   const val = q=> (q.qta||q.fvm||0);
   const mates = state.players.filter(q=> q.ruolo===p.ruolo && (q.squadra||'')===(p.squadra||''));
@@ -3154,25 +3157,17 @@ function explainProb(p){
   const base = START_PROB[tit]!==undefined ? START_PROB[tit] : 0.5;
   const titTxt = tit==='titolare' ? 'titolare' : tit==='secondo' ? 'in ballottaggio (secondo)' : tit==='panchinaro' ? 'panchinaro' : 'senza titolarità impostata';
   function statSteps(){
+    const inf = statProbInfo(p);
     let h = explPara(`<b>Titolarità:</b> ${titTxt}${p.titolaritaManual ? ' (impostata a mano)' : ''} &rarr; valore di base <b>${pctTxt(base)}</b> (titolare 80%, secondo 40%, panchinaro 10%, non impostata 50%).`);
-    const rate = p.titolaritaManual ? null : recentPresence(p);
-    if(rate===null){
-      h += explPara(p.titolaritaManual ? '<b>Presenze recenti:</b> non contano, perché la titolarità è stata impostata a mano: vale solo il valore di base.' : '<b>Presenze recenti:</b> dati insufficienti, vale solo il valore di base.');
-    }else{
-      const n = Math.min(5, giornateMaxG);
-      const mix = Math.max(0.05, Math.min(0.95, 0.5*base + 0.5*rate));
-      h += explPara(`<b>Presenze recenti:</b> ha preso voto in ${Math.round(rate*n)} delle ultime ${n} giornate (<b>${pctTxt(rate)}</b>).`);
-      h += explPara(`<b>Combinazione:</b> metà valore di base e metà presenze recenti, limitato tra 5% e 95%: 0,5 × ${pctTxt(base)} + 0,5 × ${pctTxt(rate)} = <b>${pctTxt(mix)}</b>.`);
-      if(tit!=='titolare' && rate<0.4 && playerIsStarValue(p) && (giornateById[p.id]||[]).filter(r=> r.v!==null).length>=3 && stat>mix+1e-9){
-        h += explPara(`<b>Rientro probabile:</b> è tra i giocatori più importanti del ruolo nella sua squadra e ha già giocato diverse partite, ma manca da poco e non è segnato infortunato: è più facile che rientri da un infortunio che sia una riserva, quindi la stima non scende sotto <b>65%</b>. Risultato: <b>${pctTxt(stat)}</b>.`);
-      }
-      if(tit==='titolare'){
-        const rows = giornateById[p.id] || [];
-        const playedLast = rows.some(r=> r.g===giornateMaxG && r.v!==null);
-        const fl = playedLast ? 0.85 : 0.5;
-        h += explPara(`<b>Titolare fisso:</b> le assenze recenti possono essere dovute a un infortunio e non a turnover, quindi la stima non scende sotto <b>${pctTxt(fl)}</b> (${playedLast ? 'ha giocato l\'ultima giornata' : 'non ha giocato l\'ultima giornata, ma è titolare di stagione'}).${stat>mix+1e-9 ? ' Risultato: <b>'+pctTxt(stat)+'</b>.' : ''}`);
-      }
-    }
+    if(inf.note==='manual') return h + explPara('<b>Presenze recenti:</b> non contano, perché la titolarità è stata impostata a mano: vale solo il valore di base.');
+    if(inf.note==='nodata') return h + explPara('<b>Presenze recenti:</b> dati insufficienti, vale solo il valore di base.');
+    if(inf.note==='norows') return h + explPara(`<b>Presenze recenti:</b> nei voti delle giornate non risulta nessuna presenza di questo giocatore: la stima non supera il <b>60%</b>. Risultato: <b>${pctTxt(inf.x)}</b>.`);
+    const first = giornateMaxG - inf.n + 1;
+    const strip = inf.seq.map((v,i)=> (first+i)+(v?'&#10003;':'&#10007;')).join(' &middot; ');
+    h += explPara(`<b>Presenze recenti</b> (a voto, ultime ${inf.n} giornate): ${strip}. Le più recenti pesano di più (1, 2, 3... fino all'ultima): <b>${pctTxt(inf.rate)}</b>.`);
+    h += explPara(`<b>Combinazione:</b> 30% valore di base + 70% presenze recenti: 0,3 × ${pctTxt(base)} + 0,7 × ${pctTxt(inf.rate)} = <b>${pctTxt(inf.mix)}</b>.`);
+    if(inf.note==='absent') h += explPara(`<b>Assenza lunga di un titolare:</b> non gioca da ${inf.run} giornate ma non è segnato infortunato: di solito è un infortunio e non una panchina, quindi la stima non scende sotto <b>60%</b>. Risultato: <b>${pctTxt(inf.x)}</b>.`);
+    if(inf.note==='returned') h += explPara(`<b>Rientro:</b> ha giocato l'ultima giornata dopo ${inf.blk} giornate di assenza: probabile rientro da infortunio, minimo <b>75%</b>. Risultato: <b>${pctTxt(inf.x)}</b>.`);
     return h;
   }
   if(!est && pfValid(p)){
@@ -3218,7 +3213,7 @@ function openLineupInfo(){
     sec('Bonus / malus') +
     explPara('È la differenza <b>Fantamedia − Media voto</b>: quanto bonus e malus spostano in media il voto di quel giocatore. Positivo: gol, assist, rigori parati. Negativo: ammonizioni, espulsioni, autogol e, per i portieri, gol subiti (per questo quasi tutti i portieri hanno un malus). Etichetta: da +0,15 in su &laquo;bonus&raquo;, da −0,15 in giù &laquo;malus&raquo;, in mezzo &laquo;neutro&raquo;. Con poche partite il valore è poco affidabile: un solo gol sposta molto la differenza.') +
     sec('% gioca') +
-    explPara('Probabilità che il giocatore scenda in campo. Si usa la prima fonte disponibile: <br>1) infortunato → 0%;<br>2) probabili formazioni della prossima giornata → 75% la percentuale indicata + 25% la stima dalle statistiche (se sono indicati come indisponibili → 0%);<br>3) squadra con formazioni già uscite ma giocatore non indicato → stima dalle statistiche × 45%, al massimo 35%;<br>4) altrimenti stima dalle statistiche: metà dalla titolarità (titolare 80%, ballottaggio 40%, panchinaro 10%, non impostata 50%) e metà dalle presenze nelle ultime 5 giornate, tra 5% e 95%. Un titolare di stagione non scende sotto 85% se ha giocato l\'ultima giornata, né sotto 50% altrimenti (le assenze recenti possono essere infortuni). Se la titolarità è impostata a mano conta solo quella.') +
+    explPara('Probabilità che il giocatore scenda in campo. Si usa la prima fonte disponibile: <br>1) infortunato → 0%;<br>2) probabili formazioni della prossima giornata → 75% la percentuale indicata + 25% la stima dalle statistiche (se sono indicati come indisponibili → 0%);<br>3) squadra con formazioni già uscite ma giocatore non indicato → stima dalle statistiche × 45%, al massimo 35%;<br>4) altrimenti stima dalle statistiche: 30% dalla titolarità (titolare 80%, ballottaggio 40%, panchinaro 10%, non impostata 50%) e 70% dalle presenze a voto nelle ultime 5 giornate, con peso crescente verso le più recenti. Un titolare assente da 3+ giornate vale almeno 60% (di solito è un infortunio), uno appena rientrato almeno 75%; chi non ha nessuna presenza in stagione al massimo 60%. Se la titolarità è impostata a mano conta solo quella.') +
     sec('Attesa e punti attesi') +
     explPara('<b>Attesa</b> = % gioca × fantamedia attesa. Per ogni ruolo si prendono i giocatori con l\'attesa più alta e si sceglie, tra i moduli ' + MODULES.join(', ') + ', quello che somma più punti, togliendo fino a 4 punti per ogni slot coperto da chi probabilmente non gioca (infortunati compresi), così da evitare moduli riempiti di giocatori fuori uso. <b>Punti attesi (11)</b> = somma delle attese dei titolari + modificatore difesa + switch, se attivi.') +
     sec('Modificatore difesa') +
