@@ -491,6 +491,7 @@ table.cmp .cmp-x{margin-top:6px;padding:2px 8px;font-size:11px;}
   .pp-sm .pp-prob{font-size:9px;}
   .pitch-sm .pp-sm{max-width:62px;}
 }
+.src-pf{margin-left:4px;padding:1px 5px;border-radius:999px;border:1px solid var(--border,#2a3544);font-size:9px;letter-spacing:.3px;text-transform:none;color:var(--text-faint);white-space:nowrap;}
 </style>
 </head>
 <body>
@@ -1264,11 +1265,17 @@ async function autoFetchAndImport(opts){
     const rowsPf = workbookToRows(wbPf);
     if(rowsPf.length > 1) {
       const hdrPf = rowsPf[0].map(h => String(h).toUpperCase().trim());
-      const iNome = hdrPf.indexOf('NOME');
+      const iNome = hdrPf.indexOf('NOME'), iSqPf = hdrPf.indexOf('SQUADRA');
+      state.players.forEach(x=>{ delete x.pfStats; });   /* niente dati vecchi per chi non e' nel CSV aggiornato */
       for(let i=1; i<rowsPf.length; i++){
         const nome = String(rowsPf[i][iNome] || '').trim();
         if(!nome) continue;
-        const p = state.players.find(x => normName(x.nome) === normName(nome));
+        const cands = state.players.filter(x => normName(x.nome) === normName(nome));
+        let p = cands[0];
+        if(cands.length > 1){                              /* omonimi: scelgo per squadra, mai a caso */
+          const sk = iSqPf>=0 ? teamKey(rowsPf[i][iSqPf]) : null;
+          p = sk ? cands.find(x => teamKey(x.squadra) === sk) : null;
+        }
         if(p) {
           p.pfStats = {
             golCasa: parseFloat(rowsPf[i][hdrPf.indexOf('GOLCASA')]) || 0,
@@ -2473,28 +2480,30 @@ function keyStatsBoxes(p){
   const sum = k=> rows.reduce((a,r)=> a+(r[k]||0), 0);
   const first = (...v)=> { for(const x of v){ if(x!==null && x!==undefined && !isNaN(x)) return x; } return null; };
   const show = v=> v===null ? '&mdash;' : fmt(v);
-  const box = (l,v,cls)=> '<div class="stat-box"><div class="label">'+l+'</div><div class="value '+(cls||'')+'">'+v+'</div></div>';
+  const SRC = ' <span class="src-pf">PianetaFanta</span>';
+  const box = (l,v,cls,pf)=> '<div class="stat-box"><div class="label">'+l+(pf?SRC:'')+'</div><div class="value '+(cls||'')+'">'+v+'</div></div>';
+  const fromPf = (names, fallback)=>{ const v = pfNum(p,names); return v!==null ? [v,true] : [first.apply(null,fallback),false]; };
 
-  const pres = first(pfNum(p,['presenze','presenze con voto']), rows.length?rows.filter(r=> r.v!==null).length:null, cur.pv);
-  let tot = first(pfNum(p,['giornate']), leagueGamesPlayed() || null);
+  const [pres, presPf] = fromPf(['presenze','presenze con voto'], [rows.length?rows.filter(r=> r.v!==null).length:null, cur.pv]);
+  let [tot] = fromPf(['giornate'], [leagueGamesPlayed() || null]);
   if(pres!==null && (tot===null || tot<pres)) tot = pres;
   let out = '';
   if(pres!==null){
     const pct = tot ? Math.round(pres/tot*100) : null;
-    out += box('Partite giocate / totali', fmt(pres)+' / '+fmt(tot||pres)+(pct!==null?' <span style="font-size:12px;font-weight:400;color:var(--text-faint);">('+pct+'%)</span>':''));
+    out += box('Partite giocate / totali', fmt(pres)+' / '+fmt(tot||pres)+(pct!==null?' <span style="font-size:12px;font-weight:400;color:var(--text-faint);">('+pct+'%)</span>':''), '', presPf);
   }
-  const amm = first(pfNum(p,['ammonizioni']), rows.length?sum('amm'):null, cur.amm);
-  const esp = first(pfNum(p,['espulsioni']), rows.length?sum('esp'):null, cur.esp);
-  out += box('Ammonizioni', show(amm), amm>0?'gold':'');
-  out += box('Espulsioni', show(esp), esp>0?'red':'');
+  const [amm, ammPf] = fromPf(['ammonizioni'], [rows.length?sum('amm'):null, cur.amm]);
+  const [esp, espPf] = fromPf(['espulsioni'], [rows.length?sum('esp'):null, cur.esp]);
+  out += box('Ammonizioni', show(amm), amm>0?'gold':'', ammPf);
+  out += box('Espulsioni', show(esp), esp>0?'red':'', espPf);
   if(p.ruolo==='P'){
-    const gs = first(pfNum(p,['gol subiti']), rows.length?sum('gs'):null, cur.gs);
-    const cs = first(pfNum(p,['porta inviolata','porte inviolate','clean sheet','clean sheets','imbattibilita','imbattibilità']),
-                     rows.length ? rows.filter(r=> r.v!==null && !(r.gs>0)).length : null);
-    out += box('Gol subiti', show(gs));
-    out += box('Porta inviolata', show(cs), cs>0?'green':'');
-    const rp = first(pfNum(p,['rigori parati']), rows.length?sum('rp'):null, cur.rp);
-    out += box('Rigori parati', show(rp), rp>0?'green':'');
+    const [gs, gsPf] = fromPf(['gol subiti'], [rows.length?sum('gs'):null, cur.gs]);
+    const [cs, csPf] = fromPf(['porta inviolata','porte inviolate','clean sheet','clean sheets','imbattibilita','imbattibilità'],
+                     [rows.length ? rows.filter(r=> r.v!==null && !(r.gs>0)).length : null]);
+    out += box('Gol subiti', show(gs), '', gsPf);
+    out += box('Porta inviolata', show(cs), cs>0?'green':'', csPf);
+    const [rp, rpPf] = fromPf(['rigori parati'], [rows.length?sum('rp'):null, cur.rp]);
+    out += box('Rigori parati', show(rp), rp>0?'green':'', rpPf);
   }
   return out;
 }
@@ -2607,13 +2616,13 @@ function drawPlayerDetail(){
     ${giornatePanelHtml(p)}
     ${(p.pfStats || giornateById[p.id]) ? `
     <div class="panel" style="margin-bottom:18px;">
-      <div class="panel-title">Statistiche Avanzate (PianetaFanta)</div>
+      <div class="panel-title">Dati avanzati</div>
       <div class="stat-grid">
         ${keyStatsBoxes(p)}
-        ${p.pfStats ? `<div class="stat-box"><div class="label">Goal Casa/Fuori</div><div class="value">${p.pfStats.golCasa} / ${p.pfStats.golFuori}</div></div>
-        <div class="stat-box"><div class="label">Assist Casa/Fuori</div><div class="value">${p.pfStats.assistCasa} / ${p.pfStats.assistFuori}</div></div>
-        <div class="stat-box"><div class="label">Fm Casa</div><div class="value">${p.pfStats.fmCasa ? p.pfStats.fmCasa.toFixed(2) : '-'}</div></div>
-        <div class="stat-box"><div class="label">Fm Fuori</div><div class="value">${p.pfStats.fmFuori ? p.pfStats.fmFuori.toFixed(2) : '-'}</div></div>` : ''}
+        ${p.pfStats ? `<div class="stat-box"><div class="label">Goal Casa/Fuori <span class="src-pf">PianetaFanta</span></div><div class="value">${p.pfStats.golCasa} / ${p.pfStats.golFuori}</div></div>
+        <div class="stat-box"><div class="label">Assist Casa/Fuori <span class="src-pf">PianetaFanta</span></div><div class="value">${p.pfStats.assistCasa} / ${p.pfStats.assistFuori}</div></div>
+        <div class="stat-box"><div class="label">Fm Casa <span class="src-pf">PianetaFanta</span></div><div class="value">${p.pfStats.fmCasa ? p.pfStats.fmCasa.toFixed(2) : '-'}</div></div>
+        <div class="stat-box"><div class="label">Fm Fuori <span class="src-pf">PianetaFanta</span></div><div class="value">${p.pfStats.fmFuori ? p.pfStats.fmFuori.toFixed(2) : '-'}</div></div>` : ''}
       </div>
       ${p.pfStats ? pfRawTable(p) : ''}
     </div>` : ''}
