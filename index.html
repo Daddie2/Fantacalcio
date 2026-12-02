@@ -3501,7 +3501,7 @@ function renderLineups(){
     html += `<div class="stat-grid">
       <div class="stat-box"><div class="label">Modulo consigliato</div><div class="value gold">${L.module}</div></div>
       <div class="stat-box"><div class="label">Punti attesi (11)</div><div class="value">${L.tot.toFixed(1)}</div></div>
-      <div class="stat-box"><div class="label">Mod. difesa</div><div class="value ${L.db.bonus?'green':''}">${md.on ? (L.db.avg===null?'n.d.':'+'+L.db.bonus) : 'spento'}</div></div>
+      <div class="stat-box"><div class="label">Mod. difesa</div><div class="value ${L.db.bonus?'green':''}">${md.on ? (L.db.avg===null?'n.d.':'+'+L.db.bonus.toFixed(2)) : 'spento'}</div></div>
       ${so.on ? `<div class="stat-box"><div class="label">Switch</div><div class="value ${L.sw?'green':''}">${L.sw?'+'+L.sw.gain.toFixed(2):'nessuno'}</div></div>` : ''}
       <div class="stat-box"><div class="label">Indisponibili in rosa</div><div class="value ${out.length?'red':''}">${out.length}</div></div>
     </div>`;
