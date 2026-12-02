@@ -1149,7 +1149,7 @@ function computeAutoTitolarita(){
   /* le probabili formazioni di Gazzetta hanno la precedenza sulla stima da statistiche (solo in positivo:
      chi non e' stato abbinato o non e' nell'undici resta con la stima, cosi' un abbinamento mancato non lo declassa) */
   state.players.forEach(p=>{
-    if(p.titolaritaManual || !p.probForm) return;
+    if(p.titolaritaManual || !pfValid(p)) return;
     const st = String(p.probForm.stato||'').toLowerCase();
     if(st==='titolare'){ p.titolarita='titolare'; p.titolaritaAuto=false; p.titolaritaGz=true; }
     else if(st==='ballottaggio'){ p.titolarita = (p.probForm.prob>=60 ? 'titolare' : 'secondo'); p.titolaritaAuto=false; p.titolaritaGz=true; }
@@ -3004,24 +3004,50 @@ function recentPresence(p){
 /* stima dalle statistiche, senza probabili formazioni.
    Le assenze recenti da infortunio non sono turnover: un titolare che è tornato (ha giocato l'ultima giornata)
    resta un titolare, e chi manca da poco ma è titolare di stagione non scende sotto il 50%. */
+/* La probabile formazione vale solo se è stata scaricata DOPO la fine della giornata precedente:
+   altrimenti è un residuo della giornata passata (es. file del 30/11 usato per la 14ª). */
+const _pfCache = {};
+function pfValid(p){
+  if(!p || !p.probForm) return false;
+  try{
+    const m = String(p.probForm.agg||'').match(/(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d)/);
+    if(!m) return true;
+    const sel = selRound(); if(!sel) return true;
+    const key = sel.n+'|'+p.probForm.agg;
+    if(key in _pfCache) return _pfCache[key];
+    const t = Date.UTC(+m[1], +m[2]-1, +m[3], +m[4], +m[5]);
+    const prev = roundList().find(r=> r.n===sel.n-1);
+    return _pfCache[key] = (!prev || !prev.matches.length || t > prev.end.getTime());
+  }catch(e){ return true; }
+}
 function statProb(p){
   const base = START_PROB[p.titolarita]!==undefined ? START_PROB[p.titolarita] : 0.5;
   if(p.titolaritaManual) return base;
   const rate = recentPresence(p);
   if(rate===null) return base;
   let x = Math.max(0.05, Math.min(0.95, 0.5*base + 0.5*rate));
+  const rows = giornateById[p.id] || [];
   if(p.titolarita==='titolare'){
-    const rows = giornateById[p.id] || [];
     const playedLast = rows.some(r=> r.g===giornateMaxG && r.v!==null);
     x = Math.max(x, playedLast ? 0.85 : 0.5);
+  } else if(rate<0.4 && playerIsStarValue(p) && rows.filter(r=> r.v!==null).length>=3){
+    /* big del ruolo (per quotazione) con diverse presenze ma assente di recente e non segnato infortunato:
+       quasi certamente rientra da un infortunio, non è una riserva */
+    x = Math.max(x, 0.65);
   }
   return x;
+}
+function playerIsStarValue(p){
+  const val = q=> (q.qta||q.fvm||0);
+  const mates = state.players.filter(q=> q.ruolo===p.ruolo && (q.squadra||'')===(p.squadra||''));
+  const top = Math.max(0, ...mates.map(val)) || 1;
+  return val(p)/top >= 0.65;
 }
 function playProb(p, est){
   if(p.status==='infortunato' || p.status==='rotto') return 0;
   const stat = statProb(p);
   if(!est){
-    if(p.probForm){
+    if(pfValid(p)){
       const gz = Math.max(0, Math.min(1, p.probForm.prob/100));
       const st = String(p.probForm.stato||'').toLowerCase();
       if(/indisp|squal|infort/.test(st)) return 0;
@@ -3137,6 +3163,9 @@ function explainProb(p){
       const mix = Math.max(0.05, Math.min(0.95, 0.5*base + 0.5*rate));
       h += explPara(`<b>Presenze recenti:</b> ha preso voto in ${Math.round(rate*n)} delle ultime ${n} giornate (<b>${pctTxt(rate)}</b>).`);
       h += explPara(`<b>Combinazione:</b> metà valore di base e metà presenze recenti, limitato tra 5% e 95%: 0,5 × ${pctTxt(base)} + 0,5 × ${pctTxt(rate)} = <b>${pctTxt(mix)}</b>.`);
+      if(tit!=='titolare' && rate<0.4 && playerIsStarValue(p) && (giornateById[p.id]||[]).filter(r=> r.v!==null).length>=3 && stat>mix+1e-9){
+        h += explPara(`<b>Rientro probabile:</b> è tra i giocatori più importanti del ruolo nella sua squadra e ha già giocato diverse partite, ma manca da poco e non è segnato infortunato: è più facile che rientri da un infortunio che sia una riserva, quindi la stima non scende sotto <b>65%</b>. Risultato: <b>${pctTxt(stat)}</b>.`);
+      }
       if(tit==='titolare'){
         const rows = giornateById[p.id] || [];
         const playedLast = rows.some(r=> r.g===giornateMaxG && r.v!==null);
@@ -3146,7 +3175,7 @@ function explainProb(p){
     }
     return h;
   }
-  if(!est && p.probForm){
+  if(!est && pfValid(p)){
     const gz = Math.max(0, Math.min(1, p.probForm.prob/100));
     const st = String(p.probForm.stato||'').toLowerCase();
     let h = hd + intro + explPara(`<b>Fonte:</b> probabili formazioni della prossima giornata${p.probForm.agg ? ' (aggiornate: ' + escapeHtml(String(p.probForm.agg)) + ')' : ''}. Per questo giocatore indicano${p.probForm.stato ? ' &laquo;' + escapeHtml(String(p.probForm.stato)) + '&raquo;' : ''} con probabilità <b>${Math.round(p.probForm.prob)}%</b>.`);
@@ -3157,6 +3186,7 @@ function explainProb(p){
     return h + big;
   }
   let h = hd + intro;
+  if(!est && p.probForm && !pfValid(p)) h += explPara('<b>Nota:</b> la probabile formazione scaricata (' + escapeHtml(String(p.probForm.agg||'')) + ') è di una giornata già giocata e viene ignorata.');
   if(!est && lineupTeamSet.has(p.squadra)){
     h += explPara('<b>Fonte:</b> per la sua squadra le probabili formazioni sono già uscite, ma questo giocatore non è tra quelli indicati: si usa la stima dalle statistiche ridotta al 45% (resta una piccola chance di subentro), con un massimo del 35%.');
     h += statSteps();
@@ -3331,7 +3361,7 @@ function probChip(list){
 /* Probabile formazione "schierata": usa modulo e posizione (slot) lette da Gazzetta;
    se mancano o non tornano, ripiega sui ruoli del listone. */
 function probPitch(pl){
-  const cand = pl.filter(x=> x.p.probForm && (x.p.probForm.stato==='titolare' || x.p.probForm.stato==='ballottaggio'));
+  const cand = pl.filter(x=> pfValid(x.p) && (x.p.probForm.stato==='titolare' || x.p.probForm.stato==='ballottaggio'));
   if(!cand.length) return null;
   const ids = new Set(cand.map(x=> x.p.id));
   const withSlot = cand.filter(x=> Number.isInteger(x.p.probForm.slot));
@@ -3364,8 +3394,8 @@ function matchTeamHtml(key, name, est){
   const pl = state.players.filter(p=> teamKey(p.squadra)===key).map(p=>({p, prob:playProb(p, est), fm:baseFm(p)}));
   let html = `<div class="mt-team"><h3>${escapeHtml(name)}</h3>`;
   if(!pl.length) return html + '<p class="hint" style="margin:0;">Nessun giocatore nel listone.</p></div>';
-  const hasForm = !est && pl.some(x=>x.p.probForm);
-  const agg = hasForm ? ((pl.find(x=>x.p.probForm).p.probForm.agg) || '') : '';
+  const hasForm = !est && pl.some(x=>pfValid(x.p));
+  const agg = hasForm ? ((pl.find(x=>pfValid(x.p)).p.probForm.agg) || '') : '';
   html += `<p class="hint" style="margin:0;">${hasForm ? 'Probabile formazione caricata'+(agg?' ('+escapeHtml(agg)+')':'') : 'Stima da titolarità e statistiche'}</p>`;
   const isOut = x=> x.p.status==='infortunato' || x.p.status==='rotto';
   const out = pl.filter(isOut);
@@ -3421,14 +3451,14 @@ function lineupTable(list){ return `<div style="overflow-x:auto;"><table><thead>
 function renderLineups(){
   const view = el('view-formazioni'); if(!view || !view.classList.contains('active')) return;
   if(!state.players.length){ el('lineupTabs').innerHTML=''; el('lineupContent').innerHTML = '<div class="panel"><div class="empty-state"><div class="big">Importa prima il listone</div></div></div>'; return; }
-  lineupTeamSet = new Set(state.players.filter(p=>p.probForm).map(p=>p.squadra));
+  lineupTeamSet = new Set(state.players.filter(p=>pfValid(p)).map(p=>p.squadra));
   if(!lineupTeamId || !teamById(lineupTeamId)) lineupTeamId = (myTeamId && teamById(myTeamId)) ? myTeamId : state.teams[0].id;
   el('lineupTabs').innerHTML = state.teams.map(t=>`<button data-lt="${t.id}" class="${t.id===lineupTeamId?'active':''}">${escapeHtml(t.name)}</button>`).join('');
   el('lineupTabs').querySelectorAll('[data-lt]').forEach(b=> b.addEventListener('click', function(){ lineupTeamId=this.dataset.lt; renderLineups(); }));
   const team = teamById(lineupTeamId);
   const L = bestLineup(team);
   curSw = L ? L.sw : null;
-  const agg = (state.players.find(p=>p.probForm) || {}).probForm;
+  const agg = (state.players.find(p=>pfValid(p)) || {}).probForm;
   let html = lineupEst() ? '' : (lineupTeamSet.size ? `<p class="hint" style="margin-top:0;">Probabili formazioni aggiornate: ${escapeHtml((agg && agg.agg) || 'n.d.')}.</p>` : `<p class="hint" style="margin-top:0;">Nessuna probabile formazione caricata: stima da titolarità e statistiche.</p>`);
   html += roundHeaderHtml();
   const md = getModDif(); const so = getSwitchOpt();
@@ -3687,7 +3717,7 @@ document.addEventListener('click', function(e){
 }, true);
 
 function cmpNum(x){ return (x===null || x===undefined || isNaN(x)) ? null : +x; }
-function cmpTeamHasForm(p){ return state.players.some(x=> x.squadra===p.squadra && x.probForm); }
+function cmpTeamHasForm(p){ return state.players.some(x=> x.squadra===p.squadra && pfValid(x)); }
 function cmpMetrics(p){
   const est = lineupEst();
   const prob = playProb(p, est), fm = baseFm(p), mv = baseMv(p), bm = bonusMalus(p), exp = prob*fm;
@@ -3697,7 +3727,7 @@ function cmpMetrics(p){
   const cur = (p.stats && p.stats.curr) || {}, prev = (p.stats && p.stats.prev) || {};
   let src;
   if(p.status==='infortunato' || p.status==='rotto') src = 'indisponibile';
-  else if(!est && p.probForm) src = 'Gazzetta' + (p.probForm.stato==='ballottaggio' ? ' (ballottaggio)' : '');
+  else if(!est && pfValid(p)) src = 'Gazzetta' + (p.probForm.stato==='ballottaggio' ? ' (ballottaggio)' : '');
   else if(!est && cmpTeamHasForm(p)) src = 'non nell’undici Gazzetta';
   else src = 'stima da statistiche';
   const opp = oppInfo(p);
