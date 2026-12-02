@@ -617,60 +617,117 @@ def csv_has_column(path, col):
         return False
 
 
+# ---------------------------------------------------------------------------
+# VOTI GIORNATA — parsing della pagina HTML
+# ---------------------------------------------------------------------------
+# La pagina /voti-fantacalcio-serie-a/<stagione>/<giornata> NON ha una tabella
+# con colonna "Voto": i voti sono dentro <span class="player-grade"
+# data-value="6,5"> annidati in <div class="pill">, con TRE pill per giocatore
+# (Redazione FC, Voto Statistico, Voto Italia). Si prende il PRIMO (Redazione
+# FC), che è il voto ufficiale. Bonus/malus in <span class="player-bonus"
+# data-value="1" title="Gol segnati"> (8 span, mappati per title).
+# "55" nel data-value = senza voto (SV). Gli allenatori hanno role="all" e
+# vengono scartati.
+# ---------------------------------------------------------------------------
+
+def parse_voto_value(data_value):
+    """Legge un data-value dei voti: '6,5' -> 6.5, '55' -> None (SV)."""
+    if data_value is None:
+        return None
+    t = str(data_value).strip().replace(',', '.')
+    try:
+        x = float(t)
+    except ValueError:
+        return None
+    return None if x == 55 else x
+
+
+BONUS_TITLE_MAP = {
+    'Gol segnati': 'gf',
+    'Gol subiti': 'gs',
+    'Autoreti': 'au',
+    'Rigori segnati': 'rpos',
+    'Rigori sbagliati': 'rneg',
+    'Rigori parati': 'rp',
+    'Assist': 'ass',
+    # 'Player of the match' non è nel CSV
+}
+
+
 def parse_voti_giornata(html, giornata):
-    """Estrae voto, fantavoto ed eventi (gol, assist, amm...) di una giornata.
-    Parser guidato dagli header, come per le statistiche: cerca ogni tabella
-    che abbia una colonna 'Voto'. Se manca la colonna Fantavoto lo calcola
-    con i bonus/malus standard (gol +3, assist +1, amm -0.5, esp -1,
-    rigore parato +3, rigore sbagliato -3, autogol -2; esclusi gol subiti)."""
+    """Estrae voto, fantavoto ed eventi di una giornata dalla pagina HTML.
+
+    Struttura attuale di fantacalcio.it:
+        ul.teams > li.team-table           (una squadra)
+            table.grades-table
+                thead a.team-name          (nome squadra)
+                tbody > tr                 (un giocatore)
+                    td  span.role[data-value=p|d|c|a|all]
+                        a.player-name > span  (nome giocatore)
+                    td  div.pill x3           (Redazione / Statistico / Italia)
+                        .player-grade[data-value]        -> voto
+                        .player-fanta-grade[data-value]  -> fantavoto
+                    td  span.player-bonus[data-value][title] x8
+    """
+    if not html:
+        return []
     soup = BeautifulSoup(html, 'html.parser')
     out = []
-    for table in soup.find_all('table'):
-        rows = table.find_all('tr')
-        if not rows:
+    for team_li in soup.select('ul.teams li.team-table'):
+        team_a = team_li.select_one('table.grades-table thead a.team-name')
+        if not team_a:
             continue
-        cmap = {}
-        for i, h in enumerate(build_header_labels(rows[0])):
-            k = VOTI_ALIASES.get(h.upper().replace(' ', '').replace('.', ''))
-            if k and k not in cmap:
-                cmap[k] = i
-        if 'voto' not in cmap:
-            continue
-        heading = table.find_previous(['h2', 'h3', 'h4'])
-        squadra = heading.get_text(strip=True) if heading else ''
-        for row in rows[1:]:
-            cells = row.find_all(['td', 'th'])
-            texts = [c.get_text(strip=True) for c in cells]
-            nome = ''
-            for t in texts:
-                if len(re.findall(r'[A-Za-z\u00c0-\u00ff]', t)) >= 3 and not re.fullmatch(r'[\d.,\-+ ]+', t):
-                    nome = t
-                    break
-
-            def val(k):
-                i = cmap.get(k)
-                if i is None or i >= len(texts):
-                    return None
-                try:
-                    return float(texts[i].replace(',', '.'))
-                except ValueError:
-                    return None
-
-            voto = val('voto')
-            if not nome or voto is None:
+        squadra = team_a.get_text(strip=True)
+        for tr in team_li.select('table.grades-table tbody tr'):
+            role_el = tr.select_one('span.role')
+            if not role_el:
                 continue
-            e = {k: (val(k) or 0) for k in VOTI_FIELDS if k not in ('voto', 'fantavoto')}
-            fv = val('fantavoto')
+            role_raw = (role_el.get('data-value') or '').lower()
+            if role_raw == 'all':
+                continue  # allenatore
+
+            name_el = tr.select_one('a.player-name span') or tr.select_one('a.player-name')
+            if not name_el:
+                continue
+            nome = name_el.get_text(strip=True)
+            if not nome:
+                continue
+
+            # Primo pill = Redazione Fantacalcio
+            first_pill = tr.select_one('div.pill')
+            if not first_pill:
+                continue
+            voto_el = first_pill.select_one('.player-grade')
+            fv_el = first_pill.select_one('.player-fanta-grade')
+            voto = parse_voto_value(voto_el.get('data-value') if voto_el else None)
+            if voto is None:
+                continue  # SV: non finisce nel CSV dei voti
+            fv = parse_voto_value(fv_el.get('data-value') if fv_el else None)
+
+            e = {k: 0 for k in VOTI_FIELDS if k not in ('voto', 'fantavoto')}
+            for span in tr.select('td .player-bonus'):
+                field = BONUS_TITLE_MAP.get((span.get('title') or '').strip())
+                if not field:
+                    continue
+                try:
+                    e[field] = float(span.get('data-value') or 0)
+                except ValueError:
+                    e[field] = 0
+
             if fv is None:
                 fv = (voto + 3 * e['gf'] + e['ass'] - 0.5 * e['amm'] - e['esp']
                       + 3 * e['rp'] - 3 * e['rneg'] - 2 * e['au'])
-            e.update({'nome': nome, 'squadra': squadra, 'giornata': giornata, 'voto': voto, 'fantavoto': fv})
+
+            e.update({'nome': nome, 'squadra': squadra, 'giornata': giornata,
+                      'voto': voto, 'fantavoto': fv})
             out.append(e)
     return out
 
 
-# Le pagine dei voti NON contengono i voti nell'HTML (le celle sono vuote, li riempie il browser):
-# i voti veri stanno nel file Excel del pulsante "Scarica" (/api/v1/Excel/votes/<stagione>/<giornata>).
+# ---------------------------------------------------------------------------
+# VOTI GIORNATA — fallback Excel (richiede login, in CI di solito non passa;
+# tenuto come rete di sicurezza se un giorno il parsing HTML si rompesse).
+# ---------------------------------------------------------------------------
 EXCEL_LINK_RE = re.compile(r'/api/v1/Excel/votes/(\d+)/(\d+)')
 EXCEL_URL = "https://www.fantacalcio.it/api/v1/Excel/votes/{sid}/{g}"
 TEAM_HEADERS = ('SQUADRA', 'SQ', 'TEAM')
@@ -773,7 +830,10 @@ def scrape_voti_giornate():
         if html and g == 1:
             save_debug_html(html, "data/debug_voti.html")
         rows = parse_voti_giornata(html, g) if html else []
-        if not rows and html:                               # HTML senza voti: uso l'Excel "Scarica"
+        if rows:
+            print(f"   giornata {g}: {len(rows)} voti dall'HTML", file=sys.stderr)
+        elif html:
+            # Fallback: Excel "Scarica" (richiede login; in CI di solito fallisce)
             m = EXCEL_LINK_RE.search(html)
             if m:
                 season_id = m.group(1)
@@ -786,7 +846,7 @@ def scrape_voti_giornate():
                     rows = parse_voti_excel(content, g)
                     print(f"   giornata {g}: {len(rows)} voti dall'Excel", file=sys.stderr)
             else:
-                print(f"   giornata {g}: nessun link Excel trovato nella pagina", file=sys.stderr)
+                print(f"   giornata {g}: nessun voto nell'HTML ne' link Excel trovato", file=sys.stderr)
         if rows:
             all_rows.extend(rows)
             found += 1
