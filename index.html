@@ -2065,79 +2065,217 @@ function fmRef(p){
 }
 function pctRank(arr, val){ if(!arr.length) return 0; let i=0; while(i<arr.length && arr[i]<=val) i++; return i/arr.length; }
 
-function buildRolePlan(role, n, budget, pool, scale, sg){
+/* ===== Piano d'asta: costanti e helper (v2) ===== */
+const AFF_BONUS = 1.12;            // +12% allo score di selezione per i profili "Affermato" nei primi 2 slot
+const GK_BLOCK_MIN = 12;           // portiere principale "big": sg >= 12*scale -> blocco squadra
+const SECONDO_WARN_MIN = 15;       // giocatore costoso (sg >= 15*scale) in ballottaggio ('secondo') -> avviso
+const SUPERTOP_ROLE_SHARE = 0.65;  // un puntato assorbe >65% del budget consigliato del reparto...
+const SUPERTOP_TOT_SHARE = 0.35;   // ...oppure >35% del budget totale -> avviso
+/* Curva di realisticità (solo per stima d'asta e margine di sicurezza; i prezzi del Listone restano il riferimento).
+   Il FVM riscalato sovrastima la fascia media/bassa e sottostima i top nell'asta a chiamata. Metti on:false per disattivarla. */
+const AUCTION_REALISM = {on:true, top:1.10, semi:1.05, mid:0.95, low:0.85};
+function sqKey(p){ return String((p && p.squadra) || '').trim().toLowerCase(); }
+function auctionPrice(p, scale, sg){
+  const base = sg(p);
+  if(!AUCTION_REALISM.on) return base;
+  const q = base / scale;
+  const f = q>=30 ? AUCTION_REALISM.top : q>=15 ? AUCTION_REALISM.semi : q>=6 ? AUCTION_REALISM.mid : AUCTION_REALISM.low;
+  return Math.max(1, Math.round(base * f));
+}
+/* Quanto due squadre "si incrociano" casa/trasferta sulle prossime giornate (0 = sempre stesso campo, 1 = sempre alternate) */
+function haMix(a, b, haOf){
+  const va = haOf(a), vb = haOf(b);
+  if(!va || !vb) return 0.5;
+  let common = 0, diff = 0;
+  Object.keys(va).forEach(n=>{ if(vb[n]){ common++; if(va[n] !== vb[n]) diff++; } });
+  return common ? diff / common : 0.5;
+}
+
+/* ctx (opzionale): {owned:[giocatori già in rosa del reparto], totalBudget, slotFloor, haOf}
+   Il risultato è l'array di sempre ({p, kind}) con campi extra opzionali (tag, warn) e .meta = {strategy, mainGk, skippedWatched} */
+function buildRolePlan(role, n, budget, pool, scale, sg, ctx){
   if(n <= 0) return [];
-  const picked = [];
-  const used = new Set();
-  const take = p => { picked.push({p, kind:null}); used.add(p.id); return p; };
-  let coreN = role==='P' ? 1 : Math.max(1, Math.round(n * 0.55));
+  ctx = ctx || {};
+  const owned = ctx.owned || [];
+  const slotFloor = Math.max(1, ctx.slotFloor || Math.round(scale));
+  const haOf = ctx.haOf || (()=> null);
+  const kMemo = new Map();
+  const kOf = p => { let k = kMemo.get(p.id); if(!k){ k = playerProfile(p).k; kMemo.set(p.id, k); } return k; };
+  const reliable = p => p.titolarita === 'titolare' && kOf(p) === 'aff';
+  const selScore = (p, slotIdx) => playScore(p) * ((slotIdx < 2 && kOf(p) === 'aff') ? AFF_BONUS : 1);
+  const bestOf = (list, cmp) => list.reduce((b, x)=> (!b || cmp(x, b) < 0) ? x : b, null);
+  const picked = [], used = new Set();
+  const take = (p, kind, tag) => { picked.push({p, kind, tag: tag || null, warn: null}); used.add(p.id); return p; };
+  const spentPicked = () => picked.reduce((s, x)=> s + sg(x.p), 0);
+
+  /* Tetto doppioni: D/C/A max 1 per squadra; 2 solo se coppia titolare+secondo o entrambi puntati; mai 3. I portieri sono esclusi. */
+  const mates = p => picked.map(x=> x.p).concat(owned).filter(q=> q.id !== p.id && sqKey(q) === sqKey(p));
+  const pairOk = (a, b) => (a.titolarita === 'titolare' && b.titolarita === 'secondo') || (a.titolarita === 'secondo' && b.titolarita === 'titolare');
+  const hardOk = p => role === 'P' || mates(p).length < 2;
+  const canAdd = (p, explicit) => {
+    if(role === 'P') return true;
+    const m = mates(p);
+    if(m.length === 0) return true;
+    if(m.length >= 2) return false;
+    return !!explicit || (isWatched(p.id) && isWatched(m[0].id)) || pairOk(p, m[0]);
+  };
+
+  const ownedMainGk = role === 'P' ? (owned.slice().sort((a,b)=> sg(b)-sg(a))[0] || null) : null;
+  let coreN = role === 'P' ? (ownedMainGk ? 0 : 1) : Math.max(1, Math.round(n * 0.55));
   if(coreN > n) coreN = n;
   const fillN = n - coreN;
-  const fillShare = role==='P' ? 0.10 : 0.15;
+  const fillShare = role === 'P' ? 0.10 : 0.15;
   const fillCapMax = Math.max(2, Math.round(5 * scale));
   let fillCap = fillN ? Math.round(budget * fillShare / fillN) : 0;
   fillCap = Math.max(1, Math.min(fillCapMax, fillCap));
   const fillReserve = fillN * fillCap;
 
+  /* 1) giocatori puntati: priorità assoluta (salvo il 3° della stessa squadra nel reparto) */
+  const skippedWatched = [];
   const wantedInRole = pool.filter(p=> isWatched(p.id) && isAvailable(p));
-  let spentOnWanted = 0;
-  const maxWanted = Math.min(coreN, wantedInRole.length);
   wantedInRole.sort((a,b)=> (sg(b)-sg(a)) || (playScore(b)-playScore(a)));
-  for(let i=0; i<maxWanted; i++){
-    const p = wantedInRole[i];
-    const cost = sg(p);
+  let spentOnWanted = 0;
+  for(const p of wantedInRole){
+    if(picked.length >= coreN) break;
     if(used.has(p.id)) continue;
-    const minReserveForOthers = Math.max(0, (n - picked.length - 1)) * 1;
-    if(spentOnWanted + cost + minReserveForOthers > budget) continue;
-    take(p);
-    picked[picked.length-1].kind = 'core';
-    used.add(p.id);
+    if(!canAdd(p, true)){ skippedWatched.push(p); continue; }
+    const cost = sg(p);
+    if(spentOnWanted + cost + Math.max(0, n - picked.length - 1) > budget) continue;
+    take(p, 'core');
     spentOnWanted += cost;
   }
 
+  /* 2) slot core rimanenti. Il 2° slot deve essere un co-titolare affidabile (titolare + Affermato) prima delle scommesse;
+        se serve, si riduce la quota riservata ai riempitivi. */
+  const relCount = () => picked.filter(x=> reliable(x.p)).length + owned.filter(reliable).length;
   const remainingCore = coreN - picked.length;
   const w = [];
   for(let i=0;i<remainingCore;i++) w.push(remainingCore===1 ? 1 : 1 - 0.5*i/(remainingCore-1));
   let left = budget - spentOnWanted;
+  let effFillReserve = fillReserve;
+  if(role !== 'P' && remainingCore > 0 && relCount() < 2){
+    const coFloor = Math.max(2 * slotFloor, left * 0.25);
+    effFillReserve = Math.max(fillN * slotFloor, Math.min(fillReserve, left - coFloor - (remainingCore - 1) * slotFloor));
+  }
   for(let i=0;i<remainingCore;i++){
-    const wRest = w.slice(i).reduce((s,x)=>s+x,0);
-    const coreLeft = Math.max(1, left - fillReserve);
+    const wRest = w.slice(i).reduce((s,x)=> s+x, 0);
+    const coreLeft = Math.max(1, left - effFillReserve);
     const target = coreLeft * w[i] / wRest;
-    const maxPrice = Math.max(1, Math.min(target * 1.15, left - (n - picked.length - 1)));
+    const slotIdx = picked.length + owned.length;
+    /* ogni slot ancora vuoto mantiene una riserva realistica (slotFloor), non solo 1 credito */
+    const maxPrice = Math.max(1, Math.min(target * 1.15, left - (n - picked.length - 1) * slotFloor));
     const minPrice = target * 0.55;
-    const cand = pool.filter(p => !used.has(p.id) && isPlayable(p) && !isWatched(p.id));
-    let win = cand.filter(p => sg(p) <= maxPrice && sg(p) >= minPrice);
-    if(!win.length) win = cand.filter(p => sg(p) <= maxPrice).slice(0, 12);
-    if(!win.length) win = cand.slice(-5);
-    if(!win.length) break;
-    win.sort((a,b)=> (playScore(b)-playScore(a)) || (Math.abs(sg(a)-target)-Math.abs(sg(b)-target)));
-    const p = take(win[0]);
-    picked[picked.length-1].kind = 'core';
-    left -= sg(p);
+    const base = pool.filter(p => !used.has(p.id) && isPlayable(p) && !isWatched(p.id));
+    const cand = base.filter(p => canAdd(p, false));
+    const score = p => selScore(p, slotIdx);
+    const cmp = (a,b)=> (score(b) - score(a)) || (Math.abs(sg(a) - target) - Math.abs(sg(b) - target));
+    const windows = [
+      cand.filter(p => sg(p) <= maxPrice && sg(p) >= minPrice),
+      cand.filter(p => sg(p) <= maxPrice).slice(0, 12),
+      cand.slice(-5)
+    ];
+    const needCo = role !== 'P' && slotIdx >= 1 && slotIdx <= 2 && relCount() < 2;
+    let choice = null, co = false;
+    if(needCo){
+      for(const win of windows.slice(0, 2)){
+        const r = win.filter(reliable);
+        if(r.length){ choice = bestOf(r, cmp); co = true; break; }
+      }
+    }
+    if(!choice){ for(const win of windows){ if(win.length){ choice = bestOf(win, cmp); break; } } }
+    if(!choice){ const last = base.filter(hardOk).slice(-5); if(last.length) choice = bestOf(last, cmp); }
+    if(!choice) break;
+    take(choice, 'core', co ? 'Co-titolare' : null);
+    left -= sg(choice);
   }
 
-  const fillersNeeded = n - picked.length;
+  const mainGk = role === 'P' ? (picked.map(x=> x.p).concat(owned).sort((a,b)=> sg(b)-sg(a))[0] || null) : null;
+
+  /* 3) giocatore molto costoso in ballottaggio: avviso e, se c'è budget, abbinagli il compagno a basso costo */
+  if(role !== 'P'){
+    picked.filter(x=> x.kind === 'core' && x.p.titolarita === 'secondo' && sg(x.p) >= SECONDO_WARN_MIN * scale).forEach(x=>{
+      x.warn = 'secondo';
+      if(n - picked.length <= 0) return;
+      const room = budget - spentPicked() - Math.max(0, n - picked.length - 1);
+      const mate = bestOf(pool.filter(q=> !used.has(q.id) && q.ruolo === x.p.ruolo && sqKey(q) === sqKey(x.p) && q.titolarita === 'titolare' && sg(q) <= Math.min(fillCapMax, room) && canAdd(q, false)),
+        (a,b)=> (playScore(b) - playScore(a)) || (sg(a) - sg(b)));
+      if(mate){ take(mate, 'fill', 'Compagno di ballottaggio'); x.warn = 'secondo-mate'; }
+    });
+  }
+
+  /* 4) riempitivi */
+  let strategy = null;
+  let fillersNeeded = n - picked.length;
   if(fillersNeeded > 0){
-    const cap = Math.max(1, Math.min(fillCapMax, Math.floor((budget - picked.reduce((s,x)=>s+sg(x.p),0)) / fillersNeeded) || 1));
-    const rank = (a,b)=> (playScore(b)-playScore(a)) || (sg(a)-sg(b));
-    const wantedLeft = pool.filter(p=> isWatched(p.id) && !used.has(p.id) && sg(p) <= cap);
-    const wantFill = wantedLeft.slice(0, fillersNeeded);
-    wantFill.forEach(p=>{ take(p); picked[picked.length-1].kind='fill'; });
-    const stillNeed = fillersNeeded - wantFill.length;
-    if(stillNeed > 0){
-      let fill = pool.filter(p => !used.has(p.id) && sg(p) <= cap && (role==='P' || isPlayable(p))).sort(rank);
-      if(fill.length < stillNeed){
-        const more = pool.filter(p => !used.has(p.id) && sg(p) <= cap && !fill.includes(p)).sort(rank);
-        fill = fill.concat(more);
+    const cap = Math.max(1, Math.min(fillCapMax, Math.floor((budget - spentPicked()) / fillersNeeded) || 1));
+    const slotNow = () => picked.length + owned.length;
+    const rank = (a,b)=> (selScore(b, slotNow()) - selScore(a, slotNow())) || (sg(a) - sg(b));
+    const cheapest = (a,b)=> sg(a) - sg(b);
+
+    /* puntati rimasti fuori dagli slot core ma abbastanza economici */
+    pool.filter(p=> isWatched(p.id) && !used.has(p.id) && sg(p) <= cap).forEach(p=>{
+      if(picked.length < n && canAdd(p, true)) take(p, 'fill');
+    });
+
+    if(role === 'P' && picked.length < n){
+      const big = !!mainGk && sg(mainGk) >= GK_BLOCK_MIN * scale;
+      strategy = big ? 'blocco' : 'incrocio';
+      if(big){
+        /* Blocco squadra: 2° e 3° portiere della stessa squadra del titolare -> voto sicuro ogni domenica */
+        const block = pool.filter(q=> !used.has(q.id) && sqKey(q) === sqKey(mainGk))
+          .sort((a,b)=> ((b.qta||0) - (a.qta||0)) || ((b.fvm||0) - (a.fvm||0)));
+        for(const q of block){
+          if(picked.length >= n) break;
+          if(sg(q) > budget - spentPicked() - Math.max(0, n - picked.length - 1)) continue;
+          take(q, 'fill', 'Blocco squadra');
+        }
       }
-      if(fill.length < stillNeed){
-        const more = pool.filter(p => !used.has(p.id) && !fill.includes(p)).sort((a,b)=> sg(a)-sg(b));
-        fill = fill.concat(more);
+      if(picked.length < n){
+        /* Incrocio low-cost: portieri titolari di squadre diverse, preferibilmente con casa/trasferta alternate */
+        const gkTeams = new Set(picked.map(x=> sqKey(x.p)).concat(owned.map(sqKey)));
+        const gkSet = () => picked.map(x=> x.p).concat(owned);
+        const mix = c => { const s = gkSet().filter(g=> g.id !== c.id); return s.length ? s.reduce((t,g)=> t + haMix(c, g, haOf), 0) / s.length : 0.5; };
+        const gkScore = c => playScore(c) * (0.9 + 0.2 * mix(c));
+        const gkCmp = (a,b)=> (gkScore(b) - gkScore(a)) || (sg(a) - sg(b));
+        const stagesP = [
+          {f: c=> c.titolarita === 'titolare' && !gkTeams.has(sqKey(c)) && sg(c) <= cap, cmp: gkCmp},
+          {f: c=> c.titolarita === 'titolare' && !gkTeams.has(sqKey(c)), cmp: gkCmp},
+          {f: c=> isPlayable(c) && !gkTeams.has(sqKey(c)) && sg(c) <= cap, cmp: gkCmp},
+          {f: c=> isPlayable(c) && sg(c) <= cap, cmp: gkCmp},
+          {f: ()=> true, cmp: cheapest}
+        ];
+        while(picked.length < n){
+          let ch = null;
+          for(const st of stagesP){
+            const l = pool.filter(c=> !used.has(c.id) && st.f(c));
+            if(l.length){ ch = bestOf(l, st.cmp); break; }
+          }
+          if(!ch) break;
+          take(ch, 'fill', strategy === 'incrocio' ? 'Incrocio' : null);
+          gkTeams.add(sqKey(ch));
+        }
       }
-      fill.slice(0, stillNeed).forEach(p=>{ take(p); picked[picked.length-1].kind='fill'; });
+    } else if(picked.length < n){
+      const stages = [
+        {f: c=> isPlayable(c) && sg(c) <= cap && canAdd(c, false), cmp: rank},
+        {f: c=> sg(c) <= cap && canAdd(c, false), cmp: rank},
+        {f: c=> canAdd(c, false), cmp: cheapest},
+        {f: c=> hardOk(c), cmp: cheapest},
+        {f: ()=> true, cmp: cheapest}
+      ];
+      while(picked.length < n){
+        let ch = null;
+        for(const st of stages){
+          const l = pool.filter(c=> !used.has(c.id) && st.f(c));
+          if(l.length){ ch = bestOf(l, st.cmp); break; }
+        }
+        if(!ch) break;
+        take(ch, 'fill');
+      }
     }
   }
   picked.sort((a,b)=> (a.kind===b.kind ? 0 : (a.kind==='core' ? -1 : 1)) || (sg(b.p)-sg(a.p)));
+  picked.meta = {strategy, mainGk: mainGk ? mainGk.id : null, skippedWatched};
   return picked;
 }
 
@@ -2171,6 +2309,19 @@ function drawConsigli(){
   });
   const totalNeeded = neededSlots.P+neededSlots.D+neededSlots.C+neededSlots.A;
   const sg = p => marketSuggestions[p.id] || p.qta || 1;
+  /* riserva realistica per ogni slot vuoto (non solo 1 credito): P ~1*scale, D/C/A ~2*scale */
+  const slotFloorOf = r => r==='P' ? Math.max(1, Math.round(scale)) : Math.max(1, Math.round(2*scale));
+  const ownedByRole = {};
+  ['P','D','C','A'].forEach(r=>{ ownedByRole[r] = team.roster.map(x=> playerById(x.playerId)).filter(p=> p && p.ruolo===r); });
+  /* casa/trasferta delle prossime giornate per squadra (se il calendario è disponibile) */
+  const haRounds = (()=>{ try{ const rn = roundNow(); const from = rn.def ? rn.def.n : 0; return roundList().filter(r=> r.matches.length && r.n>=from); }catch(e){ return []; } })();
+  const haMemo = {};
+  const haOf = p => {
+    const k = teamKey(p.squadra);
+    if(!k || !haRounds.length) return null;
+    if(!haMemo[k]){ const v = {}; haRounds.forEach(r=> r.matches.forEach(m=>{ if(m.hk===k) v[r.n]='H'; else if(m.ak===k) v[r.n]='A'; })); haMemo[k] = v; }
+    return haMemo[k];
+  };
   const free = unboughtPlayers();
   const byRole = {P:[],D:[],C:[],A:[]};
   free.forEach(p=>{ if(byRole[p.ruolo] && isAvailable(p)) byRole[p.ruolo].push(p); });
@@ -2187,7 +2338,23 @@ function drawConsigli(){
   const roleBudgets = {};
   activeRoles.forEach(r=>{
     const share = idealSum > 0 ? idealLeft[r]/idealSum : ROLE_WEIGHTS[r] / (activeRoles.reduce((s,x)=> s+ROLE_WEIGHTS[x],0) || 1);
-    const restSlots = neededSlots[r] - wCntByRole[r]; roleBudgets[r] = wCostByRole[r] + Math.max(restSlots*Math.max(1,Math.round(scale)), Math.max(0, spendable - fixedTotal)*share);
+    const restSlots = neededSlots[r] - wCntByRole[r]; roleBudgets[r] = wCostByRole[r] + Math.max(restSlots*slotFloorOf(r), Math.max(0, spendable - fixedTotal)*share);
+  });
+  /* Super-top puntato: il reparto non deve restare con soli riempitivi. Garantisco ai restanti slot almeno la riserva minima
+     + il prezzo di un co-titolare di 3ª fascia, prendendo i crediti dagli altri reparti (senza scendere sotto il loro minimo). */
+  const minRoleBudget = r => wCostByRole[r] + (neededSlots[r] - wCntByRole[r]) * slotFloorOf(r);
+  activeRoles.forEach(r=>{
+    const restSlots = neededSlots[r] - wCntByRole[r];
+    if(!wCostByRole[r] || restSlots < 1) return;
+    const coPrice = r !== 'P' ? Math.round(6*scale) : 0;
+    const need = restSlots*slotFloorOf(r) + coPrice - (roleBudgets[r] - wCostByRole[r]);
+    if(need <= 0) return;
+    const donors = activeRoles.filter(x=> x!==r).map(x=> ({x, cap: Math.max(0, roleBudgets[x] - minRoleBudget(x))}));
+    const capSum = donors.reduce((s,d)=> s + d.cap, 0);
+    const moved = Math.min(need, capSum);
+    if(moved <= 0) return;
+    donors.forEach(d=> roleBudgets[d.x] -= moved * d.cap / capSum);
+    roleBudgets[r] += moved;
   });
   let plans = null;
   if(totalNeeded > 0){
@@ -2195,7 +2362,7 @@ function drawConsigli(){
     const wsum = activeRoles.reduce((s,r)=> s+ROLE_WEIGHTS[r], 0) || 1;
     for(let it=0; it<5; it++){
       const cur = {}; let tot = 0;
-      activeRoles.forEach(r=>{ cur[r] = buildRolePlan(r, neededSlots[r], b[r], byRole[r], scale, sg); tot += cur[r].reduce((s,x)=> s + sg(x.p), 0); });
+      activeRoles.forEach(r=>{ cur[r] = buildRolePlan(r, neededSlots[r], b[r], byRole[r], scale, sg, {owned: ownedByRole[r], totalBudget: team.budget, slotFloor: slotFloorOf(r), haOf}); tot += cur[r].reduce((s,x)=> s + sg(x.p), 0); });
       if(!plans || tot <= remainingBudget) plans = {byRole:cur, total:tot, budgets:Object.assign({}, b)};
       const left = spendable - tot;
       if(left < 2*scale || tot > remainingBudget) break;
@@ -2267,24 +2434,47 @@ function drawConsigli(){
   html += `<div class="panel"><div class="panel-title">Chi prendere con chi — piano suggerito</div>`;
   if(totalNeeded===0){ html += `<p class="hint">Rosa completa.</p>`; }
   else {
-    html += `<p class="hint" style="margin-top:-6px;">I giocatori che hai puntato vengono messi in priorità nel loro reparto. Tutti i prezzi sono del Listone (FVM riscalato sul tuo budget).</p>`;
-    let allocated = 0;
+    html += `<p class="hint" style="margin-top:-6px;">I giocatori che hai puntato vengono messi in priorità nel loro reparto. Tutti i prezzi sono del Listone (FVM riscalato sul tuo budget). Il margine di ogni reparto è calcolato su una stima d'asta più realistica.</p>`;
+    let allocated = 0, allocatedReal = 0;
     activeRoles.forEach(r=>{
       const picked = plans.byRole[r];
-      html += `<div class="plan-role-head"><span>${ROLE_LABELS[r]}</span><span>budget ${fmt(shownBudget(r))}</span></div>`;
+      const roleBud = shownBudget(r);
+      const meta = picked.meta || {};
+      const planned = picked.reduce((s,x)=> s + sg(x.p), 0);
+      const planReal = picked.reduce((s,x)=> s + auctionPrice(x.p, scale, sg), 0);
+      const emptySlots = Math.max(0, neededSlots[r] - picked.length);
+      /* margine di sicurezza del reparto = budget - stima d'asta realistica - riserva minima per gli slot rimasti vuoti */
+      const margin = Math.round(roleBud - planReal - emptySlots*slotFloorOf(r));
+      html += `<div class="plan-role-head"><span>${ROLE_LABELS[r]}</span><span>budget ${fmt(roleBud)} &middot; piano ~${fmt(planned)} &middot; <span style="color:${margin<0?'var(--red)':'var(--green)'}" title="Budget del reparto meno la stima d'asta realistica del piano, meno la riserva minima per gli slot vuoti">margine ${margin>0?'+':''}${fmt(margin)}</span></span></div>`;
+      const warns = [];
+      picked.forEach(it=>{
+        const p = it.p, nm = `<b>${escapeHtml(p.nome)}</b>`;
+        if(isWatched(p.id)){
+          const sr = roleBud > 0 ? sg(p)/roleBud : 0, st = team.budget > 0 ? sg(p)/team.budget : 0;
+          if(sr > SUPERTOP_ROLE_SHARE || st > SUPERTOP_TOT_SHARE) warns.push(`${nm} assorbe il ${Math.round(sr*100)}% del budget del reparto (${Math.round(st*100)}% del budget totale): il resto del reparto verrà costruito solo con scommesse e low-cost.`);
+        }
+        if(it.warn === 'secondo') warns.push(`${nm} costa ~${fmt(sg(p))} cr. ma è in ballottaggio: nessun compagno a basso costo disponibile per coprirlo, valuta di cercarlo tu.`);
+        if(it.warn === 'secondo-mate'){ const mt = picked.find(x=> x.tag==='Compagno di ballottaggio' && sqKey(x.p)===sqKey(p)); warns.push(`${nm} costa ~${fmt(sg(p))} cr. ma è in ballottaggio: nel piano è abbinato a ${mt ? '<b>'+escapeHtml(mt.p.nome)+'</b>' : 'il suo compagno'} a basso costo.`); }
+      });
+      (meta.skippedWatched || []).forEach(p=> warns.push(`<b>${escapeHtml(p.nome)}</b> (puntato) non è nel piano: avresti già 2 giocatori ${escapeHtml(p.squadra)} nel reparto.`));
+      if(r === 'P' && meta.strategy === 'blocco') warns.push(`Strategia <b>blocco squadra</b>: gli altri portieri sono della stessa squadra del titolare, voto sicuro ogni domenica.`);
+      if(r === 'P' && meta.strategy === 'incrocio') warns.push(`Strategia <b>incrocio low-cost</b>: portieri titolari di squadre diverse${haRounds.length ? ', con casa/trasferta alternate dove il calendario lo permette' : ''}.`);
+      warns.forEach(wtxt=>{ html += `<p class="hint" style="color:var(--gold);margin:4px 0 8px;">&#9888; ${wtxt}</p>`; });
       if(!picked.length){ html += `<p class="hint">Nessun giocatore libero per questo ruolo.</p>`; }
       else{
         html += '<ul class="roster-list">' + picked.map(it=>{
-          const p = it.p, price = sg(p); allocated += price;
+          const p = it.p, price = sg(p); allocated += price; allocatedReal += auctionPrice(p, scale, sg);
           const kind = it.kind==='core' ? tierLabel(p, scale) : 'Riempitivo';
           const fmv = fmRef(p);
           const star = watchBadges(p);
-          return `<li><span class="roster-name"><span class="player-link${nameCls(p)}" data-detail="${p.id}">${escapeHtml(p.nome)}</span> <span class="hint" style="margin:0;">(${escapeHtml(p.squadra)}${fmv!==null?', Fm '+fmv.toFixed(2):''})</span> <span class="badge badge-fascia">${kind}</span>${star} ${profileBadge(p)} ${p.titolarita?titolaritaBadge(p,true):''}</span><span class="roster-price" title="Prezzo consigliato">~${fmt(price)} cr.</span></li>`;
+          const tag = it.tag ? ` <span class="badge badge-fascia">${escapeHtml(it.tag)}</span>` : '';
+          const warnB = (it.warn==='secondo' || it.warn==='secondo-mate') ? ` <span class="badge badge-secondo" title="Prezzo alto ma non sicuro titolare">&#9888; Ballottaggio</span>` : '';
+          return `<li><span class="roster-name"><span class="player-link${nameCls(p)}" data-detail="${p.id}">${escapeHtml(p.nome)}</span> <span class="hint" style="margin:0;">(${escapeHtml(p.squadra)}${fmv!==null?', Fm '+fmv.toFixed(2):''})</span> <span class="badge badge-fascia">${kind}</span>${tag}${star} ${profileBadge(p)} ${p.titolarita?titolaritaBadge(p,true):''}${warnB}</span><span class="roster-price" title="Prezzo consigliato">~${fmt(price)} cr.</span></li>`;
         }).join('') + '</ul>';
         if(picked.length < neededSlots[r]) html += `<p class="hint">Solo ${picked.length} giocatori liberi su ${neededSlots[r]} slot.</p>`;
       }
     });
-    html += `<p class="hint">Totale piano: ~${fmt(allocated)} crediti su ${fmt(remainingBudget)} disponibili${reserve?` (riserva ${fmt(reserve)} esclusa)`:''}.</p>`;
+    html += `<p class="hint">Totale piano: ~${fmt(allocated)} crediti su ${fmt(remainingBudget)} disponibili${reserve?` (riserva ${fmt(reserve)} esclusa)`:''}.${AUCTION_REALISM.on ? ` Stima d'asta realistica: ~${fmt(allocatedReal)} (i top tendono a costare di più del Listone, la fascia media/bassa di meno).` : ''}<br>Riserva minima per ogni slot ancora vuoto: portieri ${fmt(slotFloorOf('P'))} cr., altri reparti ${fmt(slotFloorOf('D'))} cr.: serve a non chiudere l'asta con panchinari a 1 credito.</p>
   }
   html += `</div>`;
 
